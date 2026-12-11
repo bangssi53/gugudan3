@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>구구단 3단 도전</title>
+<style>
+  :root {
+    --bg: #e8f5ec;
+    --card: #ffffff;
+    --ink: #17301f;
+    --green: #2f8f57;
+    --green-dark: #1f5d3a;
+    --heart: #e0455a;
+    --heart-off: #c9d8cd;
+    --wrong: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px;
+  }
+  .app {
+    width: 100%; max-width: 440px;
+    background: var(--card);
+    border-radius: 20px;
+    padding: 28px 24px 24px;
+    box-shadow: 0 8px 28px rgba(31, 93, 58, .15);
+    text-align: center;
+  }
+  h1 { margin: 0 0 6px; font-size: 1.6rem; color: var(--green-dark); }
+  .sub { margin: 0 0 22px; color: #4c6b57; font-size: .95rem; }
+  .screen[hidden] { display: none; }
+
+  button {
+    font: inherit; cursor: pointer; border: 0; border-radius: 12px;
+    background: var(--green); color: #fff; font-weight: 700;
+    padding: 14px 28px; font-size: 1.1rem;
+  }
+  button:hover { background: var(--green-dark); }
+  button:focus-visible, input:focus-visible { outline: 3px solid #f2b705; outline-offset: 2px; }
+
+  .status { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; font-weight: 700; }
+  .hearts { font-size: 1.6rem; letter-spacing: 4px; }
+  .heart-off { color: var(--heart-off); }
+  .heart-on { color: var(--heart); }
+
+  .progress { height: 10px; background: #dcebe1; border-radius: 99px; overflow: hidden; margin-bottom: 26px; }
+  .progress > div { height: 100%; width: 0; background: var(--green); transition: width .25s; }
+
+  .question { font-size: 3.2rem; font-weight: 800; margin: 8px 0 18px; color: var(--green-dark); }
+  .question.shake { animation: shake .35s; color: var(--wrong); }
+  @keyframes shake {
+    20% { transform: translateX(-8px); } 40% { transform: translateX(8px); }
+    60% { transform: translateX(-5px); } 80% { transform: translateX(5px); }
+  }
+  input {
+    width: 160px; font: inherit; font-size: 2rem; text-align: center;
+    padding: 10px; border: 3px solid #b9d6c3; border-radius: 12px; color: var(--ink);
+  }
+  .feedback { min-height: 1.6em; margin: 14px 0; font-weight: 700; }
+  .feedback.bad { color: var(--wrong); }
+  .feedback.good { color: var(--green); }
+
+  .result-big { font-size: 2.4rem; margin: 10px 0; }
+  .result-line { margin: 4px 0; color: #3d5b47; }
+  @media (prefers-reduced-motion: reduce) {
+    .question.shake { animation: none; }
+    .progress > div { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+
+  <!-- 시작 화면 -->
+  <section id="start" class="screen">
+    <h1>구구단 3단 도전</h1>
+    <p class="sub">하트 3개가 모두 사라지기 전에<br>3 × 1부터 3 × 9까지 모두 맞혀 보세요.</p>
+    <button id="startBtn">시작하기</button>
+    <p class="result-line" id="bestLine" style="margin-top:20px"></p>
+  </section>
+
+  <!-- 게임 화면 -->
+  <section id="game" class="screen" hidden>
+    <div class="status">
+      <span id="hearts" class="hearts" aria-label="남은 하트"></span>
+      <span id="timer">0.0초</span>
+    </div>
+    <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+    <div id="question" class="question">3 × 1</div>
+    <input id="answer" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="정답 입력">
+    <div id="feedback" class="feedback" aria-live="polite"></div>
+    <button id="submitBtn">확인</button>
+  </section>
+
+  <!-- 결과 화면 -->
+  <section id="end" class="screen" hidden>
+    <h1 id="endTitle"></h1>
+    <div id="endBig" class="result-big"></div>
+    <p class="result-line" id="endLine1"></p>
+    <p class="result-line" id="endLine2"></p>
+    <button id="retryBtn" style="margin-top:18px">다시 도전</button>
+  </section>
+
+</main>
+
+<script>
+(function () {
+  var DAN = 3;
+  var MAX_LIVES = 3;
+  var BEST_KEY = 'gugudan3-best-time';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var screens = { start: $('start'), game: $('game'), end: $('end') };
+
+  var queue, total, solved, lives, startTime, timerId, current, locked;
+
+  function show(name) {
+    for (var k in screens) screens[k].hidden = (k !== name);
+  }
+
+  function shuffle(arr) {
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+
+  function getBest() {
+    try { return parseFloat(localStorage.getItem(BEST_KEY)); } catch (e) { return NaN; }
+  }
+  function setBest(sec) {
+    try { localStorage.setItem(BEST_KEY, String(sec)); } catch (e) {}
+  }
+
+  function renderBest() {
+    var b = getBest();
+    $('bestLine').textContent = isNaN(b) ? '' : '최고 기록: ' + b.toFixed(1) + '초';
+  }
+
+  function renderHearts() {
+    var html = '';
+    for (var i = 0; i < MAX_LIVES; i++) {
+      html += '<span class="' + (i < lives ? 'heart-on' : 'heart-off') + '">♥</span>';
+    }
+    $('hearts').innerHTML = html;
+  }
+
+  function nextQuestion() {
+    if (queue.length === 0) return finish(true);
+    current = queue.shift();
+    $('question').className = 'question';
+    $('question').textContent = DAN + ' × ' + current;
+    $('answer').value = '';
+    $('feedback').textContent = '';
+    $('feedback').className = 'feedback';
+    $('bar').style.width = (solved / total * 100) + '%';
+    locked = false;
+    $('answer').focus();
+  }
+
+  function startGame() {
+    queue = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    total = queue.length;
+    solved = 0;
+    lives = MAX_LIVES;
+    startTime = Date.now();
+    clearInterval(timerId);
+    timerId = setInterval(function () {
+      $('timer').textContent = ((Date.now() - startTime) / 1000).toFixed(1) + '초';
+    }, 100);
+    renderHearts();
+    show('game');
+    nextQuestion();
+  }
+
+  function submit() {
+    if (locked) return;
+    var raw = $('answer').value.trim();
+    if (raw === '') { $('answer').focus(); return; }
+    var value = parseInt(raw, 10);
+    var correct = DAN * current;
+    locked = true;
+
+    if (value === correct) {
+      solved++;
+      $('feedback').textContent = '정답!';
+      $('feedback').className = 'feedback good';
+      $('bar').style.width = (solved / total * 100) + '%';
+      setTimeout(nextQuestion, 500);
+    } else {
+      lives--;
+      renderHearts();
+      $('question').classList.add('shake');
+      $('feedback').textContent = '아쉬워요. 정답은 ' + correct + '입니다.';
+      $('feedback').className = 'feedback bad';
+      if (lives <= 0) {
+        setTimeout(function () { finish(false); }, 1200);
+      } else {
+        queue.push(current); // 틀린 문제는 뒤에서 다시 나옵니다
+        setTimeout(nextQuestion, 1400);
+      }
+    }
+  }
+
+  function finish(win) {
+    clearInterval(timerId);
+    var sec = (Date.now() - startTime) / 1000;
+    show('end');
+    if (win) {
+      var best = getBest();
+      var isNew = isNaN(best) || sec < best;
+      if (isNew) setBest(sec);
+      $('endTitle').textContent = '성공!';
+      $('endBig').textContent = '♥'.repeat(lives) + ' ' + sec.toFixed(1) + '초';
+      $('endLine1').textContent = '3단을 모두 맞혔어요.';
+      $('endLine2').textContent = isNew ? '새로운 최고 기록이에요!' : '최고 기록: ' + best.toFixed(1) + '초';
+    } else {
+      $('endTitle').textContent = '하트가 모두 사라졌어요';
+      $('endBig').textContent = solved + ' / ' + total;
+      $('endLine1').textContent = '맞힌 문제 수';
+      $('endLine2').textContent = '다시 도전해 보세요.';
+    }
+    $('retryBtn').focus();
+  }
+
+  $('startBtn').addEventListener('click', startGame);
+  $('retryBtn').addEventListener('click', startGame);
+  $('submitBtn').addEventListener('click', submit);
+  $('answer').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') submit();
+  });
+  $('answer').addEventListener('input', function () {
+    this.value = this.value.replace(/[^0-9]/g, '');
+  });
+
+  renderBest();
+  show('start');
+})();
+</script>
+</body>
+</html>
